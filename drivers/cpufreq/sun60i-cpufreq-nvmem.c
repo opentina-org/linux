@@ -135,7 +135,7 @@ static int sun60i_select_opp_prop(struct device *dev, u32 index,
 {
 	struct device_node *cpu_np, *opp_np, *opp;
 	unsigned long boot_rate = sun60i_cpu_boot_rate();
-	char prop_24[20], prop_26[24];
+	char prop_24[32], prop_26[32];
 	u64 opp_hz;
 	u32 volt_24 = 0, volt_26 = 0;
 	bool found = false;

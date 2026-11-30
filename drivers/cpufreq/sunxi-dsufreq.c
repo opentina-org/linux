@@ -96,7 +96,7 @@ static unsigned long get_dsu_max_freq_by_cur_volt(struct sunxi_dsufreq_dev *df,
 
 	idx = df->opp_count - 1;
 	for (i = 0; i < df->opp_count; i++) {
-		if (volt == df->opp[idx - i].volt_uv)
+		if (df->opp[idx - i].volt_uv <= volt)
 			return df->opp[idx - i].freq_hz;
 	}
 
@@ -355,6 +355,25 @@ static int dsu_init_freq_table(struct sunxi_dsufreq_dev *df)
 		dev_pm_opp_put(opp);
 	}
 
+	/*
+	 * OPP nodes for the non-active crystal strap (24 MHz vs 26 MHz) lack
+	 * the selected opp-microvolt-<strap> property and parse as 0 uV.
+	 * Compact df->opp[] to retain only valid voltage-tagged entries.
+	 */
+	idx = 0;
+	for (i = 0; i < df->opp_count; i++) {
+		if (!df->opp[i].volt_uv)
+			continue;
+		df->opp[idx++] = df->opp[i];
+	}
+	if (!idx) {
+		dev_err(dev, "no valid DSU OPPs with non-zero voltage for %s\n",
+			df->opp_prop);
+		ret = -EINVAL;
+		goto clear_config;
+	}
+	df->opp_count = idx;
+
 	cpu_dev = get_cpu_device(df->policy[0]->cpu);
 	min_freq = (unsigned long)df->policy[0]->cpuinfo.min_freq * 1000;
 	opp = dev_pm_opp_find_freq_floor(cpu_dev, &min_freq);
@@ -374,11 +393,9 @@ static int dsu_init_freq_table(struct sunxi_dsufreq_dev *df)
 	}
 
 	df->max_f_by_min_v = df->opp[0].freq_hz;
-	for (i = 1; i < df->opp_count; i++) {
-		if (min_volt != df->opp[i].volt_uv) {
-			df->max_f_by_min_v = df->opp[i - 1].freq_hz;
-			break;
-		}
+	for (i = 0; i < df->opp_count; i++) {
+		if (df->opp[i].volt_uv <= l_min_volt)
+			df->max_f_by_min_v = df->opp[i].freq_hz;
 	}
 
 	dev_info(dev, "opp prop %s, %d OPPs, max@minV=%lu Hz\n",
