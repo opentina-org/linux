@@ -121,7 +121,6 @@ static unsigned long calc_dsu_next_freq(struct sunxi_dsufreq_dev *df,
 					unsigned long *big_next)
 {
 	unsigned long max_next, little_next, dsu_next, dsu_max;
-	static bool inited;
 
 	*big_next = 0;
 
@@ -130,14 +129,6 @@ static unsigned long calc_dsu_next_freq(struct sunxi_dsufreq_dev *df,
 		*big_next = 0;
 		max_next = freq;
 	} else {
-		if (!inited) {
-			df->little_core_cur_freq =
-				(unsigned long)df->policy[0]->cur * 1000;
-			df->big_core_cur_freq =
-				(unsigned long)df->policy[1]->cur * 1000;
-			inited = true;
-		}
-
 		if (policy == df->policy[0]) {
 			max_next = max(freq, df->big_core_cur_freq);
 			little_next = freq;
@@ -160,6 +151,7 @@ static int set_dsufreq_scaling_down(struct cpufreq_policy *policy,
 {
 	struct sunxi_dsufreq_dev *df = dsufreq_dev;
 	unsigned long big_next = 0;
+	int ret;
 
 	if (!df)
 		return -ENODEV;
@@ -168,20 +160,26 @@ static int set_dsufreq_scaling_down(struct cpufreq_policy *policy,
 
 	if (big_next >= BIG_CORE_THRESHOLD_EXT &&
 	    df->next_freq < df->max_f_by_min_v) {
-		df->scaling_direction = DSUFREQ_SCALING_EXTEND;
 		df->next_freq = df->max_f_by_min_v;
-		if (!set_dsu_clk(df, df->next_freq)) {
-			df->prev_freq = df->cur_freq;
-			df->cur_freq = df->next_freq;
+		ret = set_dsu_clk(df, df->next_freq);
+		if (ret) {
+			df->scaling_direction = DSUFREQ_NOT_SCALING;
+			return ret;
 		}
+		df->scaling_direction = DSUFREQ_SCALING_EXTEND;
+		df->prev_freq = df->cur_freq;
+		df->cur_freq = df->next_freq;
 	} else if (df->cur_freq == df->next_freq) {
 		df->scaling_direction = DSUFREQ_NOT_SCALING;
 	} else if (df->cur_freq > df->next_freq) {
-		df->scaling_direction = DSUFREQ_SCALING_DOWN;
-		if (!set_dsu_clk(df, df->next_freq)) {
-			df->prev_freq = df->cur_freq;
-			df->cur_freq = df->next_freq;
+		ret = set_dsu_clk(df, df->next_freq);
+		if (ret) {
+			df->scaling_direction = DSUFREQ_NOT_SCALING;
+			return ret;
 		}
+		df->scaling_direction = DSUFREQ_SCALING_DOWN;
+		df->prev_freq = df->cur_freq;
+		df->cur_freq = df->next_freq;
 	} else {
 		df->scaling_direction = DSUFREQ_SCALING_UP;
 	}
@@ -470,6 +468,9 @@ static int sunxi_dsufreq_probe(struct platform_device *pdev)
 	}
 
 	df->cur_freq = clk_get_rate(df->clk);
+	df->little_core_cur_freq = (unsigned long)df->policy[0]->cur * 1000;
+	if (df->policy_cnt > 1)
+		df->big_core_cur_freq = (unsigned long)df->policy[1]->cur * 1000;
 	platform_set_drvdata(pdev, df);
 
 	sunxi_set_dsufreq_cb(set_dsufreq_scaling_down, set_dsufreq_scaling_up);

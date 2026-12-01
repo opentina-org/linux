@@ -73,8 +73,13 @@ static int set_target(struct cpufreq_policy *policy, unsigned int index)
 
 	mutex_lock(&set_dsufreq_mutex);
 
-	if (dsufreq_scaling_down_cb)
-		dsufreq_scaling_down_cb(policy, freq * 1000);
+	if (dsufreq_scaling_down_cb) {
+		ret = dsufreq_scaling_down_cb(policy, freq * 1000);
+		if (ret) {
+			mutex_unlock(&set_dsufreq_mutex);
+			return ret;
+		}
+	}
 
 	ret = dev_pm_opp_set_rate(priv->cpu_dev, freq * 1000);
 
