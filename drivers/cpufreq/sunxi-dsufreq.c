@@ -170,16 +170,18 @@ static int set_dsufreq_scaling_down(struct cpufreq_policy *policy,
 	    df->next_freq < df->max_f_by_min_v) {
 		df->scaling_direction = DSUFREQ_SCALING_EXTEND;
 		df->next_freq = df->max_f_by_min_v;
-		set_dsu_clk(df, df->next_freq);
-		df->prev_freq = df->cur_freq;
-		df->cur_freq = df->next_freq;
+		if (!set_dsu_clk(df, df->next_freq)) {
+			df->prev_freq = df->cur_freq;
+			df->cur_freq = df->next_freq;
+		}
 	} else if (df->cur_freq == df->next_freq) {
 		df->scaling_direction = DSUFREQ_NOT_SCALING;
 	} else if (df->cur_freq > df->next_freq) {
 		df->scaling_direction = DSUFREQ_SCALING_DOWN;
-		set_dsu_clk(df, df->next_freq);
-		df->prev_freq = df->cur_freq;
-		df->cur_freq = df->next_freq;
+		if (!set_dsu_clk(df, df->next_freq)) {
+			df->prev_freq = df->cur_freq;
+			df->cur_freq = df->next_freq;
+		}
 	} else {
 		df->scaling_direction = DSUFREQ_SCALING_UP;
 	}
@@ -198,13 +200,15 @@ static int set_dsufreq_scaling_up(struct cpufreq_policy *policy,
 	if (df->scaling_direction == DSUFREQ_SCALING_DOWN ||
 	    df->scaling_direction == DSUFREQ_SCALING_EXTEND) {
 		if (set_opp_fail) {
-			set_dsu_clk(df, df->prev_freq);
-			df->cur_freq = df->prev_freq;
+			if (!set_dsu_clk(df, df->prev_freq))
+				df->cur_freq = df->prev_freq;
 		}
-	} else if (df->scaling_direction == DSUFREQ_SCALING_UP) {
-		set_dsu_clk(df, df->next_freq);
-		df->prev_freq = df->cur_freq;
-		df->cur_freq = df->next_freq;
+	} else if (df->scaling_direction == DSUFREQ_SCALING_UP &&
+		   !set_opp_fail) {
+		if (!set_dsu_clk(df, df->next_freq)) {
+			df->prev_freq = df->cur_freq;
+			df->cur_freq = df->next_freq;
+		}
 	}
 
 	if (!set_opp_fail) {
@@ -423,8 +427,10 @@ static int sunxi_dsufreq_probe(struct platform_device *pdev)
 
 	for_each_possible_cpu(cpu) {
 		policy = cpufreq_cpu_get(cpu);
-		if (!policy)
-			return -EPROBE_DEFER;
+		if (!policy) {
+			ret = -EPROBE_DEFER;
+			goto put_policies;
+		}
 
 		if (policy != prev) {
 			if (df->policy_cnt >= POLICY_NUM) {
