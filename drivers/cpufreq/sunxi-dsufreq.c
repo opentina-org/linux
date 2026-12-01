@@ -129,6 +129,13 @@ static unsigned long calc_dsu_next_freq(struct sunxi_dsufreq_dev *df,
 		*big_next = 0;
 		max_next = freq;
 	} else {
+		if (!df->little_core_cur_freq)
+			df->little_core_cur_freq =
+				(unsigned long)df->policy[0]->cur * 1000;
+		if (!df->big_core_cur_freq)
+			df->big_core_cur_freq =
+				(unsigned long)df->policy[1]->cur * 1000;
+
 		if (policy == df->policy[0]) {
 			max_next = max(freq, df->big_core_cur_freq);
 			little_next = freq;
@@ -452,11 +459,9 @@ static int sunxi_dsufreq_probe(struct platform_device *pdev)
 		goto put_policies;
 	}
 
-	dsufreq_dev = df;
-
 	ret = dsu_init_freq_table(df);
 	if (ret)
-		goto clear_global;
+		goto put_policies;
 
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	if (res) {
@@ -468,10 +473,12 @@ static int sunxi_dsufreq_probe(struct platform_device *pdev)
 	}
 
 	df->cur_freq = clk_get_rate(df->clk);
-	df->little_core_cur_freq = (unsigned long)df->policy[0]->cur * 1000;
-	if (df->policy_cnt > 1)
-		df->big_core_cur_freq = (unsigned long)df->policy[1]->cur * 1000;
 	platform_set_drvdata(pdev, df);
+
+	if (cmpxchg(&dsufreq_dev, NULL, df) != NULL) {
+		ret = -EBUSY;
+		goto clear_opp;
+	}
 
 	sunxi_set_dsufreq_cb(set_dsufreq_scaling_down, set_dsufreq_scaling_up);
 
@@ -485,10 +492,10 @@ static int sunxi_dsufreq_probe(struct platform_device *pdev)
 
 clear_cb:
 	sunxi_set_dsufreq_cb(NULL, NULL);
+	WRITE_ONCE(dsufreq_dev, NULL);
+clear_opp:
 	if (df->opp_token)
 		dev_pm_opp_clear_config(df->opp_token);
-clear_global:
-	dsufreq_dev = NULL;
 put_policies:
 	while (df->policy_cnt)
 		cpufreq_cpu_put(df->policy[--df->policy_cnt]);
@@ -501,14 +508,13 @@ static void sunxi_dsufreq_remove(struct platform_device *pdev)
 
 	class_unregister(&dsufreq_class);
 	sunxi_set_dsufreq_cb(NULL, NULL);
+	WRITE_ONCE(dsufreq_dev, NULL);
 
 	if (df->opp_token)
 		dev_pm_opp_clear_config(df->opp_token);
 
 	while (df->policy_cnt)
 		cpufreq_cpu_put(df->policy[--df->policy_cnt]);
-
-	dsufreq_dev = NULL;
 }
 
 static const struct of_device_id sunxi_dsufreq_of_match[] = {
