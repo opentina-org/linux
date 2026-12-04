@@ -13,6 +13,7 @@
 	model = "Radxa Cubie A7A";
 
 	aliases {
+		rtc0 = &board_rtc;
 		serial0 = &uart0;
 	};
 
@@ -76,6 +77,13 @@
 		function = "s_twi0";
 		allwinner,pinmux = <2>;
 		drive-strength = <10>;
+	};
+
+	s_i2c1_pins: s-i2c1-pins {
+		pins = "PL12", "PL13";
+		function = "s_twi1";
+		allwinner,pinmux = <3>;
+		drive-strength = <30>;
 	};
 };
 
@@ -213,6 +221,25 @@
 	cd-gpios = <&pio 5 6 GPIO_ACTIVE_LOW>;
 	vmmc-supply = <&swout2>;
 	status = "okay";
+};
+
+&s_i2c1 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&s_i2c1_pins>;
+	status = "okay";
+
+	board_rtc: rtc@51 {
+		compatible = "haoyu,hym8563";
+		reg = <0x51>;
+		interrupt-parent = <&r_pio>;
+		interrupts = <0 3 IRQ_TYPE_LEVEL_LOW>;
+		wakeup-source;
+		#clock-cells = <0>;
+	};
+};
+
+&rtc {
+	gpr-only;
 };
 
 &gpu {
