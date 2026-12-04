@@ -21,6 +21,23 @@
 		stdout-path = "serial0:115200n8";
 	};
 
+	hdmi_sound: sound-hdmi {
+		compatible = "simple-audio-card";
+		simple-audio-card,name = "HDMI";
+		simple-audio-card,format = "i2s";
+		simple-audio-card,mclk-fs = <128>;
+
+		simple-audio-card,cpu {
+			sound-dai = <&i2s3>;
+			dai-tdm-slot-num = <2>;
+			dai-tdm-slot-width = <32>;
+		};
+
+		simple-audio-card,codec {
+			sound-dai = <&hdmi>;
+		};
+	};
+
 	reg_5v: regulator-5v0 {
 		compatible = "regulator-fixed";
 		regulator-name = "VCC5V0_SYS";
@@ -234,6 +251,10 @@
 };
 
 &tcon_tv {
+	status = "okay";
+};
+
+&i2s3 {
 	status = "okay";
 };
 
