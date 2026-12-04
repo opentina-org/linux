@@ -96,7 +96,7 @@ static unsigned long get_dsu_max_freq_by_cur_volt(struct sunxi_dsufreq_dev *df,
 
 	idx = df->opp_count - 1;
 	for (i = 0; i < df->opp_count; i++) {
-		if (volt == df->opp[idx - i].volt_uv)
+		if (df->opp[idx - i].volt_uv <= volt)
 			return df->opp[idx - i].freq_hz;
 	}
 
@@ -121,7 +121,6 @@ static unsigned long calc_dsu_next_freq(struct sunxi_dsufreq_dev *df,
 					unsigned long *big_next)
 {
 	unsigned long max_next, little_next, dsu_next, dsu_max;
-	static bool inited;
 
 	*big_next = 0;
 
@@ -130,13 +129,12 @@ static unsigned long calc_dsu_next_freq(struct sunxi_dsufreq_dev *df,
 		*big_next = 0;
 		max_next = freq;
 	} else {
-		if (!inited) {
+		if (!df->little_core_cur_freq)
 			df->little_core_cur_freq =
 				(unsigned long)df->policy[0]->cur * 1000;
+		if (!df->big_core_cur_freq)
 			df->big_core_cur_freq =
 				(unsigned long)df->policy[1]->cur * 1000;
-			inited = true;
-		}
 
 		if (policy == df->policy[0]) {
 			max_next = max(freq, df->big_core_cur_freq);
@@ -160,6 +158,7 @@ static int set_dsufreq_scaling_down(struct cpufreq_policy *policy,
 {
 	struct sunxi_dsufreq_dev *df = dsufreq_dev;
 	unsigned long big_next = 0;
+	int ret;
 
 	if (!df)
 		return -ENODEV;
@@ -168,16 +167,24 @@ static int set_dsufreq_scaling_down(struct cpufreq_policy *policy,
 
 	if (big_next >= BIG_CORE_THRESHOLD_EXT &&
 	    df->next_freq < df->max_f_by_min_v) {
-		df->scaling_direction = DSUFREQ_SCALING_EXTEND;
 		df->next_freq = df->max_f_by_min_v;
-		set_dsu_clk(df, df->next_freq);
+		ret = set_dsu_clk(df, df->next_freq);
+		if (ret) {
+			df->scaling_direction = DSUFREQ_NOT_SCALING;
+			return ret;
+		}
+		df->scaling_direction = DSUFREQ_SCALING_EXTEND;
 		df->prev_freq = df->cur_freq;
 		df->cur_freq = df->next_freq;
 	} else if (df->cur_freq == df->next_freq) {
 		df->scaling_direction = DSUFREQ_NOT_SCALING;
 	} else if (df->cur_freq > df->next_freq) {
+		ret = set_dsu_clk(df, df->next_freq);
+		if (ret) {
+			df->scaling_direction = DSUFREQ_NOT_SCALING;
+			return ret;
+		}
 		df->scaling_direction = DSUFREQ_SCALING_DOWN;
-		set_dsu_clk(df, df->next_freq);
 		df->prev_freq = df->cur_freq;
 		df->cur_freq = df->next_freq;
 	} else {
@@ -198,13 +205,15 @@ static int set_dsufreq_scaling_up(struct cpufreq_policy *policy,
 	if (df->scaling_direction == DSUFREQ_SCALING_DOWN ||
 	    df->scaling_direction == DSUFREQ_SCALING_EXTEND) {
 		if (set_opp_fail) {
-			set_dsu_clk(df, df->prev_freq);
-			df->cur_freq = df->prev_freq;
+			if (!set_dsu_clk(df, df->prev_freq))
+				df->cur_freq = df->prev_freq;
 		}
-	} else if (df->scaling_direction == DSUFREQ_SCALING_UP) {
-		set_dsu_clk(df, df->next_freq);
-		df->prev_freq = df->cur_freq;
-		df->cur_freq = df->next_freq;
+	} else if (df->scaling_direction == DSUFREQ_SCALING_UP &&
+		   !set_opp_fail) {
+		if (!set_dsu_clk(df, df->next_freq)) {
+			df->prev_freq = df->cur_freq;
+			df->cur_freq = df->next_freq;
+		}
 	}
 
 	if (!set_opp_fail) {
@@ -355,6 +364,25 @@ static int dsu_init_freq_table(struct sunxi_dsufreq_dev *df)
 		dev_pm_opp_put(opp);
 	}
 
+	/*
+	 * OPP nodes for the non-active crystal strap (24 MHz vs 26 MHz) lack
+	 * the selected opp-microvolt-<strap> property and parse as 0 uV.
+	 * Compact df->opp[] to retain only valid voltage-tagged entries.
+	 */
+	idx = 0;
+	for (i = 0; i < df->opp_count; i++) {
+		if (!df->opp[i].volt_uv)
+			continue;
+		df->opp[idx++] = df->opp[i];
+	}
+	if (!idx) {
+		dev_err(dev, "no valid DSU OPPs with non-zero voltage for %s\n",
+			df->opp_prop);
+		ret = -EINVAL;
+		goto clear_config;
+	}
+	df->opp_count = idx;
+
 	cpu_dev = get_cpu_device(df->policy[0]->cpu);
 	min_freq = (unsigned long)df->policy[0]->cpuinfo.min_freq * 1000;
 	opp = dev_pm_opp_find_freq_floor(cpu_dev, &min_freq);
@@ -374,11 +402,9 @@ static int dsu_init_freq_table(struct sunxi_dsufreq_dev *df)
 	}
 
 	df->max_f_by_min_v = df->opp[0].freq_hz;
-	for (i = 1; i < df->opp_count; i++) {
-		if (min_volt != df->opp[i].volt_uv) {
-			df->max_f_by_min_v = df->opp[i - 1].freq_hz;
-			break;
-		}
+	for (i = 0; i < df->opp_count; i++) {
+		if (df->opp[i].volt_uv <= l_min_volt)
+			df->max_f_by_min_v = df->opp[i].freq_hz;
 	}
 
 	dev_info(dev, "opp prop %s, %d OPPs, max@minV=%lu Hz\n",
@@ -406,8 +432,10 @@ static int sunxi_dsufreq_probe(struct platform_device *pdev)
 
 	for_each_possible_cpu(cpu) {
 		policy = cpufreq_cpu_get(cpu);
-		if (!policy)
-			return -EPROBE_DEFER;
+		if (!policy) {
+			ret = -EPROBE_DEFER;
+			goto put_policies;
+		}
 
 		if (policy != prev) {
 			if (df->policy_cnt >= POLICY_NUM) {
@@ -431,11 +459,9 @@ static int sunxi_dsufreq_probe(struct platform_device *pdev)
 		goto put_policies;
 	}
 
-	dsufreq_dev = df;
-
 	ret = dsu_init_freq_table(df);
 	if (ret)
-		goto clear_global;
+		goto put_policies;
 
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	if (res) {
@@ -449,6 +475,11 @@ static int sunxi_dsufreq_probe(struct platform_device *pdev)
 	df->cur_freq = clk_get_rate(df->clk);
 	platform_set_drvdata(pdev, df);
 
+	if (cmpxchg(&dsufreq_dev, NULL, df) != NULL) {
+		ret = -EBUSY;
+		goto clear_opp;
+	}
+
 	sunxi_set_dsufreq_cb(set_dsufreq_scaling_down, set_dsufreq_scaling_up);
 
 	ret = class_register(&dsufreq_class);
@@ -461,10 +492,10 @@ static int sunxi_dsufreq_probe(struct platform_device *pdev)
 
 clear_cb:
 	sunxi_set_dsufreq_cb(NULL, NULL);
+	WRITE_ONCE(dsufreq_dev, NULL);
+clear_opp:
 	if (df->opp_token)
 		dev_pm_opp_clear_config(df->opp_token);
-clear_global:
-	dsufreq_dev = NULL;
 put_policies:
 	while (df->policy_cnt)
 		cpufreq_cpu_put(df->policy[--df->policy_cnt]);
@@ -477,14 +508,13 @@ static void sunxi_dsufreq_remove(struct platform_device *pdev)
 
 	class_unregister(&dsufreq_class);
 	sunxi_set_dsufreq_cb(NULL, NULL);
+	WRITE_ONCE(dsufreq_dev, NULL);
 
 	if (df->opp_token)
 		dev_pm_opp_clear_config(df->opp_token);
 
 	while (df->policy_cnt)
 		cpufreq_cpu_put(df->policy[--df->policy_cnt]);
-
-	dsufreq_dev = NULL;
 }
 
 static const struct of_device_id sunxi_dsufreq_of_match[] = {
