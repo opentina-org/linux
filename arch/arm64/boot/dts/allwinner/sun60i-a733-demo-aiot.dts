@@ -261,8 +261,8 @@
 			reg_dcdc3: dcdc3 {
 				regulator-name = "vdd-cpub";
 				regulator-min-microvolt = <800000>;
-				regulator-max-microvolt = <1100000>;
-				regulator-ramp-delay = <25000>;
+				regulator-max-microvolt = <1160000>;
+				regulator-ramp-delay = <250>;
 				regulator-boot-on;
 				regulator-always-on;
 			};
@@ -271,8 +271,8 @@
 			reg_dcdc5: dcdc5 {
 				regulator-name = "vdd-cpul";
 				regulator-min-microvolt = <800000>;
-				regulator-max-microvolt = <1100000>;
-				regulator-ramp-delay = <25000>;
+				regulator-max-microvolt = <1160000>;
+				regulator-ramp-delay = <250>;
 				regulator-boot-on;
 				regulator-always-on;
 			};
