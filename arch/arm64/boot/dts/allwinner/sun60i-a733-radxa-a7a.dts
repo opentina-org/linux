@@ -5,6 +5,7 @@
  */
 
 #include "sun60i-a733.dtsi"
+#include "sun60i-a733-display.dtsi"
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/interrupt-controller/irq.h>
 
@@ -216,5 +217,26 @@
 };
 
 &gpu {
+	status = "okay";
+};
+
+/* Enable the A733 DE352 to HDMI display pipeline (mirrors demo-aiot). */
+&de_drm {
+	status = "okay";
+};
+
+&mixer0 {
+	status = "okay";
+};
+
+&tcon_top {
+	status = "okay";
+};
+
+&tcon_tv {
+	status = "okay";
+};
+
+&hdmi {
 	status = "okay";
 };
