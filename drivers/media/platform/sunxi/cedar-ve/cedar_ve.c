@@ -765,6 +765,12 @@ static long _compat_cedardev_ioctl(struct ve_info *info, unsigned int cmd, unsig
 			VE_LOGW("SET_DEBUG_INFO copy_from_user fail\n");
 			return -EFAULT;
 		}
+		if (!head_info.length ||
+		    head_info.length > MAX_VE_DEBUG_INFO_LEN) {
+			VE_LOGW("COPY_DEBUG_INFO invalid length %u\n",
+				head_info.length);
+			return -EINVAL;
+		}
 
 		/* VE_LOGD("size of debug_head_info: %d\n", (int)sizeof(&head_info));
 		 * VE_LOGD("head_info: %d, %d, %d\n",
@@ -812,8 +818,10 @@ static long _compat_cedardev_ioctl(struct ve_info *info, unsigned int cmd, unsig
 		/* VE_LOGD("COPY_DEBUG_INFO, index = %d, pid = %d, tid = %d, len = %d, data = %p\n", */
 		/*    cedar_devp->debug_info_cur_index, debug_info->head_info.pid, */
 		/*    debug_info->head_info.tid, debug_info->head_info.length, debug_info->data); */
-		if (debug_info->data)
+		if (debug_info->data) {
 			vfree(debug_info->data);
+			debug_info->data = NULL;
+		}
 
 		debug_info->data = vmalloc(debug_info->head_info.length);
 
@@ -828,6 +836,7 @@ static long _compat_cedardev_ioctl(struct ve_info *info, unsigned int cmd, unsig
 		if (copy_from_user(debug_info->data, (void __user *)(arg + sizeof(head_info)),
 				   debug_info->head_info.length)) {
 			vfree(debug_info->data);
+			debug_info->data = NULL;
 			mutex_unlock(&cedar_devp->lock_debug_info);
 			VE_LOGE("COPY_DEBUG_INFO copy_from_user fail\n");
 			return -EFAULT;
@@ -1485,8 +1494,12 @@ static int cedardev_mmap(struct file *filp, struct vm_area_struct *vma)
 	struct ve_info *info = filp->private_data;
 	struct cedar_dev *cedar_devp = info->cedar_devp;
 	unsigned long temp_pfn;
+	unsigned long map_size;
+	unsigned long map_off;
+	resource_size_t reg_size;
 
-	if (vma->vm_end - vma->vm_start == 0) {
+	map_size = vma->vm_end - vma->vm_start;
+	if (map_size == 0) {
 		VE_LOGW("vma->vm_end is equal vma->vm_start : %lx\n", vma->vm_start);
 		return 0;
 	}
@@ -1496,7 +1509,15 @@ static int cedardev_mmap(struct file *filp, struct vm_area_struct *vma)
 		return -EINVAL;
 	}
 
-	temp_pfn = cedar_devp->iomap_addrs.ve_reg_start >> 12;
+	map_off = vma->vm_pgoff << PAGE_SHIFT;
+	reg_size = cedar_devp->iomap_addrs.ve_reg_size;
+	if (!reg_size || map_off >= reg_size || map_size > reg_size - map_off) {
+		VE_LOGW("mmap size %lx offset %lx outside VE register resource %pa\n",
+			map_size, map_off, &reg_size);
+		return -EINVAL;
+	}
+
+	temp_pfn = (cedar_devp->iomap_addrs.ve_reg_start + map_off) >> PAGE_SHIFT;
 
 	/* Set reserved and I/O flag for the area. */
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 25))
@@ -1924,7 +1945,8 @@ static ssize_t ve_info_show(struct device *dev, struct device_attribute *attr, c
 	mutex_lock(&cedar_devp->lock_debug_info);
 	for (i = 0; i < MAX_VE_DEBUG_INFO_NUM; i++) {
 		if (cedar_devp->debug_info[i].head_info.pid != 0
-		 && cedar_devp->debug_info[i].head_info.tid != 0) {
+		 && cedar_devp->debug_info[i].head_info.tid != 0
+		 && cedar_devp->debug_info[i].data) {
 			nTotalSize += cedar_devp->debug_info[i].head_info.length;
 
 			/*

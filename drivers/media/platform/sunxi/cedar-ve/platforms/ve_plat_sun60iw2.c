@@ -129,6 +129,7 @@ int resource_iomap_init(struct device_node *node, struct iomap_para *iomap_addrs
 		return -1;
 	}
 	iomap_addrs->ve_reg_start = res.start;
+	iomap_addrs->ve_reg_size = resource_size(&res);
 
 	/* map for macc io space */
 	iomap_addrs->regs_ve = of_iomap(node, 0);

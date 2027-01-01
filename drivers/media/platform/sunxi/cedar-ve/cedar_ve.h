@@ -31,6 +31,8 @@
 #define VE_LOGE(fmt, arg...) pr_err("cedar-ve: " fmt, ##arg)
 
 #define MAX_VE_DEBUG_INFO_NUM	(16)
+/* Upper bound for IOCTL_PROC_INFO_COPY payload from userspace. */
+#define MAX_VE_DEBUG_INFO_LEN	(64 * 1024)
 
 #define VE_LOCK_VDEC		0x01
 #define VE_LOCK_VENC		0x02
@@ -69,6 +71,7 @@ struct iomap_para {
 	volatile char *regs_ve;
 	volatile char *regs_sys_cfg;
 	resource_size_t ve_reg_start;
+	resource_size_t ve_reg_size;
 	volatile char *regs_csi0;
 	volatile char *regs_csi1;
 };
